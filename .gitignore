@@ -1,0 +1,8 @@
+# compiled binary
+/OHoneyToken
+
+# build output
+dist/
+build/
+*.test
+*.out
