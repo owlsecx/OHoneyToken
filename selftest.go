@@ -66,7 +66,7 @@ func runSelfTest() int {
 
 		// Correlation: a log line containing an issued token id → CRITICAL.
 		r := newReport("t")
-		analyzeLog(r, []byte("GET "+man.Tokens[2].TrackURL+" 1.2.3.4\n"), rl)
+		_ = analyzeLog(r, strings.NewReader("GET "+man.Tokens[2].TrackURL+" 1.2.3.4\n"), rl)
 		got := false
 		for _, f := range r.Findings {
 			if f.Severity == "critical" && f.Title == "Confirmed honeytoken trigger" {
@@ -77,7 +77,7 @@ func runSelfTest() int {
 
 		// Clean log → no trigger.
 		r2 := newReport("t")
-		analyzeLog(r2, []byte("just a normal boring log line\n"), rl)
+		_ = analyzeLog(r2, strings.NewReader("just a normal boring log line\n"), rl)
 		clean := true
 		for _, f := range r2.Findings {
 			if f.Category == "trigger" && f.Severity != "info" {
@@ -89,7 +89,7 @@ func runSelfTest() int {
 
 	// Heuristic (no manifest).
 	r3 := newReport("t")
-	analyzeLog(r3, []byte("curl https://"+canaryDomain+"/t/abc\n"), nil)
+	_ = analyzeLog(r3, strings.NewReader("curl https://"+canaryDomain+"/t/abc\n"), nil)
 	h := false
 	for _, f := range r3.Findings {
 		if f.Severity == "high" {

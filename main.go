@@ -29,7 +29,7 @@ const AUTHOR = "khaled.s.haddad"
 
 const WEBSITE = "owlsec.org"
 
-const VERSION = "1.0"
+const VERSION = "2.0.0"
 
 func writeUsageHeader(w io.Writer, extra string) {
 	fmt.Fprintf(w, "%s — %s\n", APPNAME, TAGLINE)
@@ -39,7 +39,7 @@ func writeUsageHeader(w io.Writer, extra string) {
 	fmt.Fprintf(w, "  -h, --help            Show this help\n")
 	fmt.Fprintf(w, "  --version             Print version\n")
 	fmt.Fprintf(w, "  --demo                Run self-contained demo with synthetic data\n")
-	fmt.Fprintf(w, "  --format FMT          Output format: txt|md|json|csv|sarif (default txt)\n")
+	fmt.Fprintf(w, "  --format FMT          Output format: txt|md|json|csv|sarif|html\n                        (default: from the ending of --output, else txt)\n")
 	fmt.Fprintf(w, "  --output FILE         Write report to FILE (default stdout)\n")
 	fmt.Fprintf(w, "  --no-color            Disable ANSI colors\n")
 	if extra != "" {
@@ -51,7 +51,7 @@ func writeUsageHeader(w io.Writer, extra string) {
 	fmt.Fprintf(w, "  %s --analyze access.log --manifest ./canaries/manifest.json\n", APPNAME)
 	fmt.Fprintf(w, "  %s --analyze audit.log --format sarif --output triggers.sarif\n", APPNAME)
 	fmt.Fprintf(w, "  %s --demo\n\n", APPNAME)
-	fmt.Fprintf(w, "EXPORTS: TXT, Markdown, JSON, CSV, SARIF 2.1.0\n")
+	fmt.Fprintf(w, "EXPORTS: TXT, Markdown, JSON, CSV, SARIF 2.1.0, HTML\n")
 	fmt.Fprintf(w, "MITRE ATT&CK tags included on findings where applicable.\n")
 	fmt.Fprintf(w, "Grading scale: A+ … F based on finding severity weights.\n")
 }
@@ -69,7 +69,7 @@ func runDemo() *Report {
 	}
 	// Simulated trigger with a manifest match.
 	man := &Manifest{Tokens: []HoneyToken{{ID: "deadbeef", Kind: "url", Value: "x", TrackURL: "https://" + canaryDomain + "/t/deadbeef"}}}
-	analyzeLog(r, []byte("GET https://"+canaryDomain+"/t/deadbeef from 203.0.113.10\nnormal line\n"), man)
+	_ = analyzeLog(r, strings.NewReader("GET https://"+canaryDomain+"/t/deadbeef from 203.0.113.10\nnormal line\n"), man)
 	r.finalize()
 	return r
 }
@@ -90,18 +90,21 @@ func runAnalyzeM(path, manifestPath, format, output string) int {
 		man = m
 		r.Meta["manifest_tokens"] = strconv.Itoa(len(m.Tokens))
 	}
-	data, err := readFileLimited(path, 64<<20)
+	f, err := os.Open(path)
 	if err != nil {
 		errMsg(err.Error())
 		return 1
 	}
-	analyzeLog(r, data, man)
-	r.finalize()
-	_ = exportReport(r, format, output)
-	if output != "" || format == "txt" {
-		printReportSummary(r)
+	defer f.Close()
+	if err := analyzeLog(r, f, man); err != nil {
+		errMsg(err.Error())
+		return 1
 	}
-	return 0
+	code := deliver(r, format, output)
+	if r.Unknown {
+		return 1
+	}
+	return code
 }
 
 func printHelp() {
@@ -118,17 +121,35 @@ Kinds: ` + strings.Join(tokenKinds, ", ") + `
 	writeUsageHeader(os.Stdout, extra)
 }
 
-func kindsFromArg(s string) []string {
-	if s == "" || strings.EqualFold(s, "all") {
-		return tokenKinds
+var kindAliases = map[string]string{"aws": "aws-akid", "url-http": "url", "doc-docx": "doc", "doc-pdf": "doc", "doc-xlsx": "doc"}
+
+// kindsFromArg reads the comma list; a kind that does not exist is an error.
+func kindsFromArg(s string) ([]string, error) {
+	if strings.TrimSpace(s) == "" || strings.EqualFold(strings.TrimSpace(s), "all") {
+		return tokenKinds, nil
 	}
 	var out []string
 	for _, k := range strings.Split(s, ",") {
-		if k = strings.TrimSpace(k); k != "" {
-			out = append(out, k)
+		k = strings.ToLower(strings.TrimSpace(k))
+		if k == "" {
+			continue
 		}
+		if a := kindAliases[k]; a != "" {
+			k = a
+		}
+		ok := false
+		for _, t := range tokenKinds {
+			ok = ok || t == k
+		}
+		if !ok {
+			return nil, fmt.Errorf("unknown kind %q (%s)", k, strings.Join(tokenKinds, ", "))
+		}
+		out = append(out, k)
 	}
-	return out
+	if len(out) == 0 {
+		return nil, fmt.Errorf("no kinds given")
+	}
+	return out, nil
 }
 
 func runCLI(args []string) int {
@@ -141,7 +162,7 @@ func runCLI(args []string) int {
 	fs.BoolVar(&showVersion, "version", false, "")
 	fs.BoolVar(&demo, "demo", false, "")
 	fs.BoolVar(&noColorFlag, "no-color", false, "")
-	fs.StringVar(&format, "format", "txt", "")
+	fs.StringVar(&format, "format", "", "")
 	fs.StringVar(&output, "output", "", "")
 	fs.StringVar(&forge, "forge", "", "")
 	fs.StringVar(&outDir, "out-dir", "", "")
@@ -178,31 +199,48 @@ func runCLI(args []string) int {
 		table([]string{"ID", "Tactic", "Name"}, attckRows())
 		return 0
 	case demo:
-		r := runDemo()
-		_ = exportReport(r, format, output)
-		if output != "" || format == "txt" {
-			printReportSummary(r)
-		}
-		return 0
+		return deliver(runDemo(), format, output)
 	case analyze != "":
 		return runAnalyzeM(analyze, manifest, format, output)
 	case forge != "" || outDir != "":
-		kinds := kindsFromArg(forge)
+		kinds, err := kindsFromArg(forge)
+		if err != nil {
+			errMsg(err.Error())
+			return 2
+		}
 		if outDir != "" {
 			man, err := writeCanaries(outDir, kinds)
 			if err != nil {
 				errMsg(err.Error())
 				return 1
 			}
-			okMsg(fmt.Sprintf("Wrote %d canary files + manifest.json to %s", len(man.Tokens), outDir))
+			okMsg(fmt.Sprintf("Wrote %d canary files to %s; manifest.json lists %d", len(kinds), outDir, len(man.Tokens)))
 			table([]string{"Kind", "ID", "File"}, manifestRows(man))
 			return 0
 		}
+		tokens := forgeSet(kinds)
+		if format != "" || output != "" {
+			r := newReport("forged tokens")
+			r.Unknown = true
+			r.Table = &ReportTable{Title: "Tokens", Headers: []string{"Kind", "ID", "Value", "Track URL", "Fingerprint"}}
+			for _, t := range tokens {
+				r.Table.Rows = append(r.Table.Rows, []string{t.Kind, t.ID, t.Value, t.TrackURL, t.Fingerprint})
+			}
+			if err := exportReport(r, reportFormat(format, output), output); err != nil {
+				errMsg(err.Error())
+				return 1
+			}
+			if output != "" && output != "-" {
+				okMsg(fmt.Sprintf("%d tokens: %s", len(tokens), output))
+			}
+			return 0
+		}
 		rows := [][]string{}
-		for _, t := range forgeSet(kinds) {
+		for _, t := range tokens {
 			rows = append(rows, []string{t.Kind, truncate(firstLine(t.Value), 56), t.TrackURL})
 		}
 		table([]string{"Kind", "Value", "Track URL"}, rows)
+		info("Preview only: write files with --out-dir DIR, or full values with --format json")
 		return 0
 	}
 	printHelp()
@@ -235,7 +273,13 @@ func runTUI() {
 		case "1":
 			k := prompt("kinds (comma list, blank=all)")
 			rows := [][]string{}
-			for _, t := range forgeSet(kindsFromArg(k)) {
+			kinds, err := kindsFromArg(k)
+			if err != nil {
+				errMsg(err.Error())
+				pause()
+				continue
+			}
+			for _, t := range forgeSet(kinds) {
 				rows = append(rows, []string{t.Kind, truncate(firstLine(t.Value), 52), t.Fingerprint})
 			}
 			table([]string{"Kind", "Value", "Fingerprint"}, rows)
@@ -251,7 +295,7 @@ func runTUI() {
 			if err != nil {
 				errMsg(err.Error())
 			} else {
-				okMsg(fmt.Sprintf("Wrote %d canaries + manifest.json", len(man.Tokens)))
+				okMsg(fmt.Sprintf("Wrote %d canaries; manifest.json lists %d", len(tokenKinds), len(man.Tokens)))
 				table([]string{"Kind", "ID", "File"}, manifestRows(man))
 			}
 			pause()

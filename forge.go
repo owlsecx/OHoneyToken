@@ -105,7 +105,7 @@ func forgeToken(kind string) HoneyToken {
 		val = fmt.Sprintf("%s.%s", id, canaryDomain)
 	case "doc", "doc-docx", "doc-pdf", "doc-xlsx":
 		val = fmt.Sprintf("OWL-CANARY-%s (beacon: %s)", id, track)
-	default:
+	default: // kindsFromArg lets only known kinds through
 		val = "OWLTOKEN-" + id
 	}
 	fp := hmacFingerprint(id, val)
@@ -163,7 +163,15 @@ func writeCanaries(outDir string, kinds []string) (*Manifest, error) {
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		return nil, err
 	}
+	file := filepath.Join(outDir, "manifest.json")
 	man := &Manifest{Tool: APPNAME, Version: VERSION, Created: time.Now().UTC().Format(time.RFC3339)}
+	if fileExists(file) { // earlier decoys of this folder stay known
+		old, err := loadManifest(file)
+		if err != nil {
+			return nil, fmt.Errorf("%s exists and cannot be read: %v", file, err)
+		}
+		man.Created, man.Tokens = old.Created, old.Tokens
+	}
 	for _, k := range kinds {
 		t := forgeToken(k)
 		base, content := fileContent(t)
@@ -175,7 +183,7 @@ func writeCanaries(outDir string, kinds []string) (*Manifest, error) {
 		man.Tokens = append(man.Tokens, t)
 	}
 	mb, _ := json.MarshalIndent(man, "", "  ")
-	if err := os.WriteFile(filepath.Join(outDir, "manifest.json"), mb, 0o600); err != nil {
+	if err := os.WriteFile(file, mb, 0o600); err != nil {
 		return nil, err
 	}
 	readme := "OWL Honeytoken canaries — SYNTHETIC DECOYS ONLY.\n" +
@@ -193,7 +201,10 @@ func loadManifest(path string) (*Manifest, error) {
 	}
 	var m Manifest
 	if err := json.Unmarshal(b, &m); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("not a manifest of %s: %v", APPNAME, err)
+	}
+	if len(m.Tokens) == 0 {
+		return nil, fmt.Errorf("no tokens in %s", path)
 	}
 	return &m, nil
 }

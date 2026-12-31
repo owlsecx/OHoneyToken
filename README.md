@@ -4,16 +4,16 @@
 decoy credentials · deployable files + manifest · trigger correlation</p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Platform-Linux-0a0a0a?style=flat-square&labelColor=b30000" alt="Platform Linux"/>
-  <img src="https://img.shields.io/badge/Category-OForensics-0a0a0a?style=flat-square&labelColor=b30000" alt="Category OForensics"/>
-  <img src="https://img.shields.io/badge/License-GPL--3.0--only-0a0a0a?style=flat-square&labelColor=b30000" alt="License GPL-3.0-only"/>
-  <img src="https://img.shields.io/badge/Go-1.22%2B-0a0a0a?style=flat-square&labelColor=b30000" alt="Go 1.22+"/>
-  <img src="https://img.shields.io/badge/OwlSec-Toolkit-0a0a0a?style=flat-square&labelColor=b30000" alt="OwlSec Toolkit"/>
-  <img src="https://img.shields.io/badge/Version-1.0-0a0a0a?style=flat-square&labelColor=b30000" alt="Version 1.0"/>
+  <img src="https://img.shields.io/badge/Platform-Linux-0a0a0a?style=flat-square&labelColor=b30000"/>
+  <img src="https://img.shields.io/badge/Category-OForensics-0a0a0a?style=flat-square&labelColor=b30000"/>
+  <img src="https://img.shields.io/badge/License-GPL--3.0--only-0a0a0a?style=flat-square&labelColor=b30000"/>
+  <img src="https://img.shields.io/badge/Go-1.22%2B-0a0a0a?style=flat-square&labelColor=b30000"/>
+  <img src="https://img.shields.io/badge/OwlSec-Toolkit-0a0a0a?style=flat-square&labelColor=b30000"/>
+  <img src="https://img.shields.io/badge/Version-2.0.0-0a0a0a?style=flat-square&labelColor=b30000"/>
 </p>
 
 <p align="center">
-  <a href="https://github.com/owlsecx/OHoneyToken/releases/tag/v1.0"><b>⬇️ Download v1.0</b></a> ·
+  <a href="https://github.com/owlsecx/OHoneyToken/releases/tag/v2.0.0"><b>⬇️ Download v2.0.0</b></a> ·
   <a href="https://owlsec.org"><b>owlsec.org</b></a>
 </p>
 
@@ -45,9 +45,11 @@ Canaries only work if you can mint them fast, drop them cleanly, and notice when
 - **Forge** decoy credentials and canary files with a deployable manifest
 - **Trigger correlation** — scan logs for fired canaries
 - Multiple token kinds and placement planning hints
-- MITRE ATT&CK tags and graded reports (txt / md / json / csv / SARIF)
+- MITRE ATT&CK tags and graded reports (txt / md / json / csv / SARIF / HTML)
 - Interactive menu, end-to-end demo and self-test
 - Standard library only — one static binary, fully offline
+- Each hit names the **line of the log**; ordinary text of a decoy file is no hit
+- A second run into the same folder **adds** to the manifest, earlier decoys stay known
 
 ---
 
@@ -61,7 +63,7 @@ Canaries only work if you can mint them fast, drop them cleanly, and notice when
 ## 📥 Install / Download
 
 **Prebuilt Linux x86-64 binary** — download `OHoneyToken` from the
-[v1.0 release](https://github.com/owlsecx/OHoneyToken/releases/tag/v1.0):
+[v2.0.0 release](https://github.com/owlsecx/OHoneyToken/releases/tag/v2.0.0):
 
 ```bash
 chmod +x OHoneyToken
@@ -95,6 +97,12 @@ OHoneyToken --analyze access.log --manifest ./canaries/manifest.json
 
 # SARIF for the dashboard
 OHoneyToken --analyze audit.log --format sarif --output triggers.sarif
+
+# tokens as data, nothing is planted
+OHoneyToken --forge github-pat,stripe --format json --output tokens.json
+
+# one self-contained page
+OHoneyToken --analyze access.log --manifest ./canaries/manifest.json --output hits.html
 ```
 
 Run `OHoneyToken` with no flags for the interactive menu. `--help` lists every flag.
@@ -112,6 +120,8 @@ mitre.go     ATT&CK technique reference
 util.go      hashing, entropy, random generation and encoders
 help.go      in-app help pages
 selftest.go  self-tests
+html.go      parts of the HTML page
+report_html.go  HTML report, output format and input
 ```
 
 ---
